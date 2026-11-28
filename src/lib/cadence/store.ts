@@ -48,7 +48,7 @@ type DeskState = {
   busy: boolean;
   error: string | null;
   hydrate: () => Promise<void>;
-  addFiles: (files: File[], action?: "open" | "queue") => Promise<void>;
+  addFiles: (files: File[], action?: "open" | "play" | "queue") => Promise<void>;
   remove: (id: string) => Promise<void>;
   clearPlaylist: () => Promise<boolean>;
   playId: (id: string) => Promise<void>;
@@ -348,7 +348,7 @@ export const useDesk = create<DeskState>((set, get) => {
 
     addFiles: (files, action = "open") => {
       const { playOpenedFiles, queueOpenedFiles } = get();
-      const playImmediately = action === "open" && playOpenedFiles;
+      const playImmediately = action === "play" || (action === "open" && playOpenedFiles);
       const queue = action === "queue" || queueOpenedFiles;
       if (playImmediately) engine.unlock();
       playlistWrites = playlistWrites.then(() => importAudio(files, playImmediately, queue));

@@ -1,6 +1,6 @@
 {
   "name": "cadence",
-  "version": "0.1.7-1",
+  "version": "0.1.9",
   "description": "Local music desk for the browser and the desktop.",
   "author": "DataFiling",
   "homepage": "https://github.com/DataFiling/cadence",
@@ -29,7 +29,7 @@
     "preview:stop": "node scripts/preview.mjs stop",
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
-    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-path-prefix.test.ts",
+    "test": "node --test 'scripts/**/*.test.mjs' 'desktop/*.test.cjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-path-prefix.test.ts",
     "lint": "eslint .",
     "format": "prettier --write ."
   },
@@ -126,6 +126,7 @@
       "desktop/default-player.cjs",
       "desktop/open-files.cjs",
       "desktop/preload.cjs",
+      "desktop/window-sizing.cjs",
       "desktop-dist/**/*",
       "!node_modules/**"
     ],

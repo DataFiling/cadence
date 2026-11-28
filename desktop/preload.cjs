@@ -3,9 +3,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 if (process.isMainFrame) {
   const pending = [];
   let openFilesListener;
-  ipcRenderer.on("cadence:open-files", (_event, files) => {
-    if (openFilesListener) openFilesListener(files);
-    else pending.push(files);
+  ipcRenderer.on("cadence:open-files", (_event, files, action) => {
+    if (openFilesListener) openFilesListener(files, action);
+    else pending.push({ files, action });
   });
 
   contextBridge.exposeInMainWorld("cadenceWindow", {
@@ -19,7 +19,7 @@ if (process.isMainFrame) {
     setAsDefaultPlayer: () => ipcRenderer.invoke("cadence:set-default-player"),
     onOpenFiles(callback) {
       openFilesListener = callback;
-      for (const files of pending.splice(0)) callback(files);
+      for (const { files, action } of pending.splice(0)) callback(files, action);
       return () => {
         if (openFilesListener === callback) openFilesListener = undefined;
       };

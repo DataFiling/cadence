@@ -40,6 +40,13 @@ function audioPaths(args, directory) {
   return [...paths.values()];
 }
 
+function audioLaunch(args, directory) {
+  let action = "open";
+  if (args.includes("--cadence-queue")) action = "queue";
+  else if (args.includes("--cadence-play")) action = "play";
+  return { paths: audioPaths(args, directory), action };
+}
+
 async function selectedAudioFiles(paths) {
   const checked = await Promise.all(paths.map(async (filename) => {
     const info = await stat(filename).catch(() => null);
@@ -123,4 +130,4 @@ function createAudioTransfer(net, allowedOrigin) {
   };
 }
 
-module.exports = { AUDIO_PATH, audioPaths, selectedAudioFiles, createFilePreferences, createAudioTransfer };
+module.exports = { AUDIO_PATH, audioPaths, audioLaunch, selectedAudioFiles, createFilePreferences, createAudioTransfer };

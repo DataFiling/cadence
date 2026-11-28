@@ -1,8 +1,9 @@
 const { app, BrowserWindow, protocol, net, screen, shell } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { AUDIO_PATH, audioPaths, selectedAudioFiles, createFilePreferences, createAudioTransfer } = require("./open-files.cjs");
+const { AUDIO_PATH, audioPaths, audioLaunch, selectedAudioFiles, createFilePreferences, createAudioTransfer } = require("./open-files.cjs");
 const { createDefaultPlayerManager } = require("./default-player.cjs");
+const { fitBounds } = require("./window-sizing.cjs");
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -25,6 +26,8 @@ const COMPACT_PLAYLIST_HEIGHT = 252;
 const MIN_WINDOW_WIDTH = 360;
 const DEFAULT_WINDOW_WIDTH = 460;
 const MIN_EXPANDED_HEIGHT = 400;
+const EXPANDED_MINIMUM = { width: MIN_WINDOW_WIDTH, height: MIN_EXPANDED_HEIGHT };
+const COMPACT_MINIMUM = { width: MIN_WINDOW_WIDTH, height: COMPACT_HEIGHT };
 const localDevelopment = ["http:", "https:"].includes(appPage.protocol)
   && ["127.0.0.1", "[::1]", "localhost"].includes(appPage.hostname);
 const fileOpeningOrigin = appPage.href === "cadence://app/" ? "cadence://app" : localDevelopment ? appPage.origin : null;
@@ -46,15 +49,33 @@ function registerWindowControls(win) {
   };
   let compactHeight = 0;
   let expandedWindow;
+  let preferredSize;
+  let displayId;
+  let displayTimer;
+  let displayMetricsChanged = false;
+  const displayEvents = ["display-added", "display-removed", "display-metrics-changed"];
 
-  function resizeInWorkArea(width, height, bounds, workArea) {
-    const x = Math.max(workArea.x, Math.min(bounds.x, workArea.x + workArea.width - width));
-    const y = Math.max(workArea.y, Math.min(bounds.y, workArea.y + workArea.height - height));
-    win.setBounds({ x, y, width, height });
+  function resizeInWorkArea(preferred, minimum) {
+    const bounds = win.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    displayId = display.id;
+    const { workArea } = display;
+    const target = fitBounds(bounds, workArea, preferred, minimum);
+    const minWidth = Math.min(minimum.width, workArea.width);
+    const minHeight = Math.min(minimum.height, workArea.height);
+    const [currentMinWidth, currentMinHeight] = win.getMinimumSize();
+    if (minWidth !== currentMinWidth || minHeight !== currentMinHeight) {
+      win.setMinimumSize(minWidth, minHeight);
+    }
+    const current = win.getBounds();
+    if (current.x !== target.x || current.y !== target.y
+      || current.width !== target.width || current.height !== target.height) {
+      win.setBounds(target);
+    }
   }
 
   function syncCompactMode() {
-    if (win.isDestroyed() || (!compactHeight && !expandedWindow)) return;
+    if (win.isDestroyed() || win.isMinimized() || (!compactHeight && !expandedWindow)) return;
 
     if (compactHeight) {
       // The window manager can complete these transitions asynchronously.
@@ -71,31 +92,61 @@ function registerWindowControls(win) {
       expandedWindow ??= {
         width: bounds.width,
         height: bounds.height,
-        minimumSize: win.getMinimumSize(),
         resizable: win.isResizable(),
       };
-      const workArea = screen.getDisplayMatching(bounds).workArea;
-      const compactWidth = Math.min(DEFAULT_WINDOW_WIDTH, Math.max(MIN_WINDOW_WIDTH, bounds.width));
-      const height = Math.max(COMPACT_HEIGHT, Math.min(compactHeight, workArea.height));
+      const compactWidth = Math.min(DEFAULT_WINDOW_WIDTH, expandedWindow.width);
       win.setResizable(true);
-      win.setMinimumSize(MIN_WINDOW_WIDTH, COMPACT_HEIGHT);
-      resizeInWorkArea(compactWidth, height, bounds, workArea);
+      resizeInWorkArea({ width: compactWidth, height: compactHeight }, COMPACT_MINIMUM);
       win.setResizable(false);
       return;
     }
 
-    const { width, height, minimumSize, resizable } = expandedWindow;
+    const { width, height, resizable } = expandedWindow;
     expandedWindow = undefined;
-    const bounds = win.getBounds();
-    const { workArea } = screen.getDisplayMatching(bounds);
     win.setResizable(true);
-    win.setMinimumSize(...minimumSize);
-    resizeInWorkArea(width, height, bounds, workArea);
+    resizeInWorkArea(preferredSize ?? { width, height }, EXPANDED_MINIMUM);
     if (!resizable) win.setResizable(false);
   }
 
-  win.on("leave-full-screen", syncCompactMode);
-  win.on("unmaximize", syncCompactMode);
+  function syncWindowSize() {
+    if (win.isDestroyed() || win.isMinimized()) return;
+    if (compactHeight || expandedWindow) {
+      syncCompactMode();
+    } else if (preferredSize && !win.isFullScreen() && !win.isMaximized()) {
+      resizeInWorkArea(preferredSize, EXPANDED_MINIMUM);
+    }
+  }
+
+  function scheduleDisplayCheck() {
+    // Wait until the window settles so moving it between monitors stays smooth.
+    clearTimeout(displayTimer);
+    displayTimer = setTimeout(() => {
+      if (win.isDestroyed()) return;
+      const displayChanged = screen.getDisplayMatching(win.getBounds()).id !== displayId;
+      const shouldResize = displayMetricsChanged || displayChanged;
+      displayMetricsChanged = false;
+      if (shouldResize) syncWindowSize();
+    }, 180);
+  }
+
+  function onDisplayChanged() {
+    displayMetricsChanged = true;
+    scheduleDisplayCheck();
+  }
+
+  win.on("move", scheduleDisplayCheck);
+  win.on("leave-full-screen", syncWindowSize);
+  win.on("unmaximize", syncWindowSize);
+  win.on("restore", syncWindowSize);
+  for (const event of displayEvents) {
+    screen.on(event, onDisplayChanged);
+  }
+  win.once("closed", () => {
+    clearTimeout(displayTimer);
+    for (const event of displayEvents) {
+      screen.removeListener(event, onDisplayChanged);
+    }
+  });
   win.webContents.ipc.on("cadence:compact-mode", (event, compact, panels) => {
     if (typeof compact !== "boolean" || !isTrusted(event)) return;
     if (panels !== undefined && (typeof panels?.equalizer !== "boolean" || typeof panels?.playlist !== "boolean")) return;
@@ -113,14 +164,14 @@ function registerWindowControls(win) {
     if (action === "close") win.close();
   });
   win.webContents.ipc.on("cadence:resize-to-content", (event, width, height) => {
-    if (!isTrusted(event) || compactHeight || win.isDestroyed() || win.isFullScreen() || win.isMaximized()) return;
-    if (typeof width !== "number" || typeof height !== "number" || !Number.isFinite(width) || !Number.isFinite(height)) return;
-    const bounds = win.getBounds();
-    const { workArea } = screen.getDisplayMatching(bounds);
-    const targetW = Math.round(Math.min(Math.max(width, MIN_WINDOW_WIDTH), workArea.width));
-    const targetH = Math.round(Math.min(Math.max(height, MIN_EXPANDED_HEIGHT), workArea.height));
-    if (Math.abs(bounds.width - targetW) <= 1 && Math.abs(bounds.height - targetH) <= 1) return;
-    resizeInWorkArea(targetW, targetH, bounds, workArea);
+    if (!isTrusted(event)) return;
+    if (width === null) {
+      preferredSize = undefined;
+      return;
+    }
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+    preferredSize = { width, height };
+    if (!compactHeight && !expandedWindow) syncWindowSize();
   });
   win.webContents.ipc.handle("cadence:get-open-file-preference", (event) => {
     if (!fileOpeningOrigin || !isTrusted(event)) throw new Error("File-opening preference unavailable");
@@ -144,16 +195,19 @@ function registerWindowControls(win) {
 
 function sendPendingFiles(win) {
   const transfer = windowFiles.get(win);
-  if (!transfer.ready || !transfer.files.length || !isAppPage(win.webContents.getURL())) return;
-  win.webContents.send("cadence:open-files", audioTransfer.issue(transfer.files.splice(0)));
+  if (!transfer.ready || !isAppPage(win.webContents.getURL())) return;
+  for (const { files, action } of transfer.requests.splice(0)) {
+    win.webContents.send("cadence:open-files", audioTransfer.issue(files), action);
+  }
 }
 
 function createWindow() {
+  const { workArea } = screen.getPrimaryDisplay();
   const win = new BrowserWindow({
-    width: DEFAULT_WINDOW_WIDTH,
-    height: 780,
-    minWidth: MIN_WINDOW_WIDTH,
-    minHeight: MIN_EXPANDED_HEIGHT,
+    width: Math.min(DEFAULT_WINDOW_WIDTH, workArea.width),
+    height: Math.min(780, workArea.height),
+    minWidth: Math.min(MIN_WINDOW_WIDTH, workArea.width),
+    minHeight: Math.min(MIN_EXPANDED_HEIGHT, workArea.height),
     frame: false,
     hasShadow: false,
     backgroundColor: "#14120f",
@@ -168,7 +222,7 @@ function createWindow() {
   });
 
   registerWindowControls(win);
-  const transfer = { ready: false, files: [] };
+  const transfer = { ready: false, requests: [] };
   windowFiles.set(win, transfer);
   win.on("focus", () => { lastFocusedWindow = win; });
   win.webContents.on("did-start-loading", () => { transfer.ready = false; });
@@ -198,20 +252,21 @@ function focusedOrExistingWindow() {
 }
 
 function startApplication() {
-  const launchPaths = audioPaths(process.argv.slice(process.defaultApp ? 2 : 1), process.cwd());
-  if (!app.requestSingleInstanceLock({ launchPaths })) {
+  const launch = audioLaunch(process.argv.slice(process.defaultApp ? 2 : 1), process.cwd());
+  if (!app.requestSingleInstanceLock(launch)) {
     app.quit();
     return;
   }
 
   let fileOpenQueue = Promise.resolve();
-  function handleLaunch(paths) {
+  function handleLaunch(paths, action = "open") {
     fileOpenQueue = fileOpenQueue.then(async () => {
       const files = fileOpeningOrigin ? await selectedAudioFiles(paths) : [];
       const existing = focusedOrExistingWindow();
-      const win = existing && (!files.length || filePreferences.get()) ? existing : createWindow();
+      const reuseWindow = action === "queue" || !files.length || filePreferences.get();
+      const win = existing && reuseWindow ? existing : createWindow();
       if (files.length) {
-        windowFiles.get(win).files.push(...files);
+        windowFiles.get(win).requests.push({ files, action });
         sendPendingFiles(win);
       }
       if (win.isMinimized()) win.restore();
@@ -232,8 +287,11 @@ function startApplication() {
   });
 
   app.on("second-instance", (_event, argv, workingDirectory, data) => {
-    const args = argv.length && Array.isArray(data?.launchPaths) ? data.launchPaths : argv.slice(1);
-    handleLaunch(audioPaths(args, workingDirectory));
+    const next = argv.length && Array.isArray(data?.paths)
+      ? { paths: audioPaths(data.paths, workingDirectory), action: data.action }
+      : audioLaunch(argv.slice(1), workingDirectory);
+    const action = next.action === "play" || next.action === "queue" ? next.action : "open";
+    handleLaunch(next.paths, action);
   });
 
   app.whenReady().then(() => {
@@ -252,7 +310,7 @@ function startApplication() {
     });
 
     ready = true;
-    handleLaunch(audioPaths([...launchPaths, ...macLaunchPaths.splice(0)], process.cwd()));
+    handleLaunch(audioPaths([...launch.paths, ...macLaunchPaths.splice(0)], process.cwd()), launch.action);
   });
 
   app.on("activate", () => handleLaunch([]));

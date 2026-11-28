@@ -15,6 +15,7 @@ Audio files stay in this browser (IndexedDB). Nothing is uploaded.
 - Each view animates its title when it opens. Equalizer bars bounce inside **EQ**, musical notes drift inside **Player**, and track names scroll inside **Playlist**. The effects follow the selected transition speed.
 - Select **Skins** in the title bar or press `K` to choose a preset or edit the player, playlist, and spectrum colors.
 - Select **Compact mode** in the title bar for a slim player with track progress and playback buttons. Use the speaker button to adjust volume or mute. The **EQ** and **PL** buttons open panels that you can close independently. Select **Expand player** to return to the full view.
+- **Auto-fit to screen** is on by default under **Player settings → Window size**. The desktop window fits the active view within the monitor’s usable area and adjusts when you move it to another monitor or change display settings. Choose **Fill window** to size the window manually.
 - In **Player settings**, **Play opened files immediately** is on by default. **Automatically add opened files to the playlist** is off by default. With auto-queue off, opened files play as a temporary selection. Use **Add to playlist** to keep tracks in the playlist.
 - Choose an EQ profile for speech, a music genre, or a bass or treble boost. Select Flat to reset all ten bands. Adjusting a slider shows Custom when the settings differ from a built-in profile, and Cadence remembers the band settings.
 
@@ -32,6 +33,8 @@ The dev server listens on port 8080.
 ## Desktop (Windows, Linux, Mac)
 
 Windows setup installs Cadence for the current user and adds it to Start. On Debian or Ubuntu, open the `.deb` in your software installer. On Fedora Workstation, run `sudo dnf install ./cadence-0.1.6-fedora-x86_64.rpm` from the download directory. For portable use on Linux, mark the `.AppImage` executable and open it directly.
+
+On Windows, right-click a supported audio file and choose **Play with Cadence** to start playback. To queue one or more selected audio files without interrupting playback, choose **Add to Cadence playlist**. In Windows 11, look under **Show more options**. Both commands work with your current default audio app. **Play with Cadence** follows the existing-window preference, and **Add to Cadence playlist** uses the current player when one is open.
 
 Drag the CADENCE header to move the desktop window. The minimize and close buttons are at the top right.
 

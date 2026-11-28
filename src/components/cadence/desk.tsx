@@ -48,12 +48,12 @@ type DesktopWindowControls = {
   minimize: () => void;
   close: () => void;
   setCompactMode?: (compact: boolean, panels?: CompactPanels) => void;
-  resizeToContent?: (width: number, height: number) => void;
+  resizeToContent?: (width: number | null, height?: number) => void;
   getOpenFilesInExistingPlayer?: () => Promise<boolean>;
   setOpenFilesInExistingPlayer?: (enabled: boolean) => Promise<boolean>;
   getDefaultPlayerStatus?: () => Promise<DefaultPlayerStatus>;
   setAsDefaultPlayer?: () => Promise<DefaultPlayerResult>;
-  onOpenFiles?: (listener: (files: { name: string; url: string }[]) => void) => () => void;
+  onOpenFiles?: (listener: (files: { name: string; url: string }[], action: "open" | "play" | "queue") => void) => () => void;
 };
 
 declare global {
@@ -121,7 +121,7 @@ export function Desk({ desktop = false }: { desktop?: boolean }) {
   }, [hydrate]);
 
   useEffect(() => {
-    return windowControls?.onOpenFiles?.((openedFiles) => {
+    return windowControls?.onOpenFiles?.((openedFiles, action) => {
       desktopImports.current = desktopImports.current.then(async () => {
         const files: File[] = [];
         for (const { name, url } of openedFiles) {
@@ -134,7 +134,7 @@ export function Desk({ desktop = false }: { desktop?: boolean }) {
             // Other files in the selection may still open successfully.
           }
         }
-        if (files.length) await addFiles(files);
+        if (files.length) await addFiles(files, action);
         if (files.length < openedFiles.length && !useDesk.getState().error) {
           useDesk.setState({ error: "Cadence couldn’t open some of the selected audio files." });
         }
@@ -246,7 +246,7 @@ export function Desk({ desktop = false }: { desktop?: boolean }) {
       : 0;
     const chromeH = headerH + navH + footerH + padY + 4;
     const contentH = Math.ceil(section.scrollHeight);
-    const maxViewportH = Math.max(240, window.innerHeight - chromeH);
+    const maxViewportH = Math.max(0, window.innerHeight - chromeH);
     setViewportHeight(Math.min(contentH, maxViewportH));
 
     if ((windowSizing === "fit" || forceDesktopResize) && windowControls?.resizeToContent) {
@@ -263,6 +263,7 @@ export function Desk({ desktop = false }: { desktop?: boolean }) {
   useLayoutEffect(() => {
     if (compact || windowSizing !== "fit") {
       setViewportHeight(null);
+      if (!compact) windowControls?.resizeToContent?.(null);
       return;
     }
     syncOptimalSize(view);
@@ -270,14 +271,18 @@ export function Desk({ desktop = false }: { desktop?: boolean }) {
     const observer = typeof ResizeObserver !== "undefined" && section
       ? new ResizeObserver(() => syncOptimalSize(view))
       : null;
-    if (observer && section) observer.observe(section);
+    if (observer) {
+      for (const element of [section, headerRef.current, navRef.current, footerRef.current]) {
+        if (element) observer.observe(element);
+      }
+    }
     const onResize = () => syncOptimalSize(view);
     window.addEventListener("resize", onResize);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", onResize);
     };
-  }, [compact, syncOptimalSize, view, windowSizing]);
+  }, [compact, syncOptimalSize, view, windowControls, windowSizing]);
 
   const deskLayout = desktopLayout ? "bg-panel" : "mx-auto max-w-[34rem] px-2 py-3 sm:px-4 sm:py-6";
   const panelFrame = desktopLayout ? "" : "rounded-lg border border-line shadow-2xl";
@@ -668,7 +673,9 @@ function PlayerSettings({
         <div className="mb-4 border-t border-line" />
         <p className="mb-3 font-mono text-xs uppercase tracking-widest text-copper">Appearance</p>
         <label htmlFor="window-sizing" className="block text-sm font-medium">Window size</label>
-        <p className="mb-2 text-xs leading-5 text-muted">Fit the desk to Player, EQ, and Playlist without extra empty space.</p>
+        <p className="mb-2 text-xs leading-5 text-muted">{windowControls
+          ? "Automatically fit the active view within the usable area of the current screen."
+          : "Fit the active view within the browser window."}</p>
         <select
           id="window-sizing"
           value={windowSizing}
@@ -679,7 +686,7 @@ function PlayerSettings({
           }}
           className="min-h-10 w-full rounded-sm border border-line bg-lcd px-2 text-sm text-lcd-ink scheme-dark"
         >
-          <option value="fit">Fit to view — optimal (default)</option>
+          <option value="fit">Auto-fit to screen (default)</option>
           <option value="fill">Fill window — full height</option>
         </select>
         <button
